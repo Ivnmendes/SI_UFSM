@@ -1,0 +1,235 @@
+/* Geral */
+body {
+  margin: 0;
+  font-family: Verdana, sans-serif;
+  background-color: #F7F5EF;
+  color: #222222;
+}
+
+a {
+  text-decoration: none;
+}
+
+.botao {
+  display: inline-block;
+  padding: 10px 20px;
+  background-color: #F4A261;
+  color: #1B4332;
+  font-weight: bold;
+  font-size: 11pt;
+  border: none;
+}
+
+/* Cabeçalho */
+.topo {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 40px;
+  background-color: #1B4332;
+}
+
+.logo {
+  margin: 0;
+  font-size: 24pt;
+  color: white;
+}
+
+.menu {
+  display: flex;
+  gap: 24px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.menu a {
+  color: white;
+  font-size: 12pt;
+}
+
+/* Vitrine */
+.vitrine {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  padding: 32px 40px;
+  background-color: white;
+}
+
+.foto-principal {
+  width: 480px;
+}
+
+.painel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.miniaturas {
+  display: flex;
+  gap: 12px;
+}
+
+.painel h2 {
+  margin: 0;
+  font-size: 24pt;
+  color: #1B4332;
+}
+
+.painel p {
+  margin: 0;
+  font-size: 12pt;
+}
+
+.miniatura {
+  width: 120px;
+  border: 3px solid #D9D6CC;
+}
+
+/* Modelos */
+.bloco {
+  padding: 32px 40px;
+}
+
+.bloco h2 {
+  margin: 0 0 20px 0;
+  font-size: 20pt;
+  color: #1B4332;
+}
+
+.filtros {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.modelos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.modelo {
+  display: flex;
+  flex-direction: column;
+
+  width: 320px;
+  padding: 20px;
+  background-color: white;
+  border: 2px solid #D9D6CC;
+}
+
+.modelo h3 {
+  margin: 0 0 8px 0;
+  font-size: 15pt;
+}
+
+.preco {
+  margin: 0 0 12px 0;
+  font-weight: bold;
+  color: #E76F51;
+}
+
+.modelo ul {
+  flex: 1;
+  margin: 0 0 16px 0;
+  font-size: 11pt;
+  line-height: 1.6;
+}
+
+.modelo .botao {
+  text-align: center;
+}
+
+/* Reserva */
+.area-reserva {
+  display: flex;
+  align-items: flex-start;
+  gap: 40px;
+}
+
+.formulario {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 360px;
+}
+
+.formulario input,
+.formulario select {
+  padding: 8px;
+  font-size: 11pt;
+}
+
+#mensagem {
+  margin: 0;
+}
+
+.reservas {
+  flex: 1;
+  padding: 20px;
+  background-color: white;
+  border: 2px solid #D9D6CC;
+}
+
+.reservas h3 {
+  margin: 0 0 8px 0;
+}
+
+/* Rodapé */
+.rodape {
+  display: flex;
+  justify-content: space-around;
+  padding: 28px 40px;
+  background-color: #1B4332;
+  color: white;
+  font-size: 11pt;
+}
+
+.rodape h4 {
+  margin: 0 0 8px 0;
+  color: #F4A261;
+}
+
+.rodape p {
+  margin: 0 0 4px 0;
+}
+
+/* Classes do JS */
+.ativa {
+  border: 3px solid #E76F51;
+}
+
+.em-destaque {
+  background-color: #FFF1E0;
+  border: 2px solid #E76F51;
+}
+
+.ok {
+  color: #2D6A4F;
+  font-weight: bold;
+}
+
+.erro {
+  color: #C0392B;
+  font-weight: bold;
+}
+
+.noturno {
+  background-color: #121212;
+  color: #EEEEEE;
+}
+
+.noturno h2 {
+  color: #F4A261;
+}
+
+.noturno .vitrine,
+.noturno .modelo,
+.noturno .reservas {
+  background-color: #1E1E1E;
+}
+

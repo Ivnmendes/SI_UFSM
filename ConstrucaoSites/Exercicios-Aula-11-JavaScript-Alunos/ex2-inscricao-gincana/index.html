@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inscrição na Gincana</title>
+  <link rel="stylesheet" href="estilos.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+<main class="cartao">
+  <h1>Gincana da Escola</h1>
+  <p class="sub">Inscrições abertas para estudantes de 14 a 18 anos</p>
+  <form id="inscricao">
+    <label>Nome
+      <input id="nome" type="text">
+    </label>
+    <label>Idade
+      <input id="idade" type="number">
+    </label>
+    <label>Equipe
+      <select id="equipe">
+        <option>Azul</option>
+        <option>Vermelha</option>
+        <option>Verde</option>
+        <option>Amarela</option>
+      </select>
+    </label>
+    <button type="submit">Inscrever</button>
+  </form>
+  <p id="mensagem"></p>
+</main>
+</body>
+</html>

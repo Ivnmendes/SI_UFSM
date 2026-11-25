@@ -1,0 +1,87 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  font-family: "Segoe UI", Arial, sans-serif;
+  margin: 0;
+  background: #fff9db;
+  color: #3b2f05;
+}
+.cartao {
+  max-width: 640px;
+  margin: 40px auto;
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 28px 32px;
+  border-top: 6px solid #f08c00;
+}
+h1 {
+  margin: 0 0 8px;
+  font-size: 28px;
+}
+.sub {
+  margin: 0 0 18px;
+  color: #7a6a2c;
+}
+label {
+  display: block;
+  margin: 0 0 12px;
+  font-weight: 600;
+}
+input, select {
+  display: block;
+  font: inherit;
+  margin-top: 4px;
+  padding: 8px 10px;
+  width: 100%;
+  border: 1px solid #ced4da;
+  border-radius: 6px;
+}
+button {
+  font-family: inherit;
+  font-size: 15px;
+  padding: 9px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #f08c00;
+  color: #ffffff;
+  cursor: pointer;
+}
+img {
+  max-width: 100%;
+  display: block;
+  border-radius: 8px;
+}
+.acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.cardapio {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.item {
+  width: calc(50% - 7px);
+  border: 1px solid #e9ecef;
+  border-radius: 10px;
+  padding: 14px;
+}
+.item h2 {
+  margin: 0 0 6px;
+  font-size: 19px;
+}
+.item p {
+  margin: 0 0 8px;
+}
+.preco {
+  font-weight: 700;
+}
+.oferta {
+  outline: 3px solid #2b8a3e;
+}
+.oferta .preco {
+  color: #2b8a3e;
+}

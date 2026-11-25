@@ -1,0 +1,46 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  font-family: "Segoe UI", Arial, sans-serif;
+  margin: 0;
+  background: #f8f0fc;
+  color: #3b1f47;
+}
+.cartao {
+  max-width: 640px;
+  margin: 40px auto;
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 28px 32px;
+  border-top: 6px solid #ae3ec9;
+}
+h1 {
+  margin: 0 0 8px;
+  font-size: 28px;
+}
+.sub {
+  margin: 0 0 18px;
+  color: #7a5a87;
+}
+img {
+  max-width: 100%;
+  display: block;
+  border-radius: 8px;
+}
+button {
+  font-family: inherit;
+  font-size: 15px;
+  padding: 9px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #ae3ec9;
+  color: #ffffff;
+  cursor: pointer;
+}
+.botoes {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}

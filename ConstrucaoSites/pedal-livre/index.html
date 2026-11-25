@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pedal Livre — Aluguel de Bicicletas</title>
+  <link rel="stylesheet" href="estilo.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <header class="topo">
+    <h1 class="logo">Pedal Livre</h1>
+    <nav>
+      <ul class="menu">
+        <li><a href="#vitrine">Vitrine</a></li>
+        <li><a href="#modelos">Modelos</a></li>
+        <li><a href="#reserva">Reserva</a></li>
+      </ul>
+    </nav>
+    <button id="modo-noturno" class="botao">Modo noturno</button>
+  </header>
+
+  <main>
+    <section id="vitrine" class="vitrine">
+      <img id="foto-principal" class="foto-principal" src="img/urbana.png" alt="Bicicleta urbana">
+      <div class="painel">
+        <h2 id="nome-destaque">Urbana</h2>
+        <p id="descricao-destaque">Leve e confortável, ideal para passear pela cidade e pelas ciclovias.</p>
+        <div class="miniaturas">
+          <img id="mini-1" class="miniatura ativa" src="img/urbana.png" alt="Urbana">
+          <img id="mini-2" class="miniatura" src="img/montanha.png" alt="Montanha">
+          <img id="mini-3" class="miniatura" src="img/eletrica.png" alt="Elétrica">
+        </div>
+      </div>
+    </section>
+
+    <section id="modelos" class="bloco">
+      <h2>Nossos modelos</h2>
+      <div class="filtros">
+        <button id="ver-especiais" class="botao">Ver elétricas</button>
+        <button id="limpar-destaque" class="botao">Limpar destaque</button>
+      </div>
+      <div class="modelos">
+        <article class="modelo">
+          <h3>Urbana Clássica</h3>
+          <p class="preco">R$ 10 por hora</p>
+          <ul>
+            <li>Cesta dianteira</li>
+            <li>Banco largo</li>
+            <li>Para-lamas</li>
+          </ul>
+          <a class="botao" href="#reserva">Quero esta</a>
+        </article>
+        <article class="modelo">
+          <h3>Urbana Dobrável</h3>
+          <p class="preco">R$ 10 por hora</p>
+          <ul>
+            <li>Dobra em 10 segundos</li>
+            <li>Cabe no porta-malas</li>
+          </ul>
+          <a class="botao" href="#reserva">Quero esta</a>
+        </article>
+        <article class="modelo">
+          <h3>Montanha Trilha</h3>
+          <p class="preco">R$ 15 por hora</p>
+          <ul>
+            <li>21 marchas</li>
+            <li>Pneus largos</li>
+            <li>Suspensão dianteira</li>
+            <li>Freio a disco</li>
+          </ul>
+          <a class="botao" href="#reserva">Quero esta</a>
+        </article>
+        <article class="modelo">
+          <h3>Montanha Pro</h3>
+          <p class="preco">R$ 15 por hora</p>
+          <ul>
+            <li>24 marchas</li>
+            <li>Quadro de alumínio</li>
+            <li>Suspensão dupla</li>
+          </ul>
+          <a class="botao" href="#reserva">Quero esta</a>
+        </article>
+        <article class="modelo especial">
+          <h3>Elétrica City</h3>
+          <p class="preco">R$ 25 por hora</p>
+          <ul>
+            <li>Bateria para 40 km</li>
+            <li>Farol de LED</li>
+            <li>Carregador incluso</li>
+            <li>Três níveis de assistência</li>
+          </ul>
+          <a class="botao" href="#reserva">Quero esta</a>
+        </article>
+        <article class="modelo especial">
+          <h3>Elétrica Tour</h3>
+          <p class="preco">R$ 25 por hora</p>
+          <ul>
+            <li>Bateria para 80 km</li>
+            <li>Bagageiro traseiro</li>
+          </ul>
+          <a class="botao" href="#reserva">Quero esta</a>
+        </article>
+      </div>
+    </section>
+
+    <section id="reserva" class="bloco">
+      <h2>Reserve sua bike</h2>
+      <div class="area-reserva">
+        <form id="form-reserva" class="formulario">
+          <label for="nome">Nome</label>
+          <input id="nome" type="text">
+          <label for="modelo">Modelo</label>
+          <select id="modelo">
+          <option value="Urbana">Urbana</option>
+          <option value="Montanha">Montanha</option>
+          <option value="Elétrica">Elétrica</option>
+          </select>
+          <label for="horas">Horas de uso</label>
+          <input id="horas" type="number">
+          <button type="submit" class="botao">Reservar</button>
+          <p id="mensagem"></p>
+        </form>
+        <div class="reservas">
+          <h3>Minhas reservas</h3>
+          <p id="contagem">0 reservas</p>
+          <ul id="lista-reservas"></ul>
+          <button id="cancelar-todas" class="botao">Cancelar todas</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="rodape">
+    <div>
+      <h4>Endereço</h4>
+      <p>Av. Medianeira, 1200</p>
+      <p>Santa Maria — RS</p>
+    </div>
+    <div>
+      <h4>Horário</h4>
+      <p>Seg. a sex.: 8h às 19h</p>
+      <p>Sáb. e dom.: 9h às 17h</p>
+    </div>
+    <div>
+      <h4>Contato</h4>
+      <p>(55) 3222-0000</p>
+      <p>contato@pedallivre.com</p>
+    </div>
+  </footer>
+
+</body>
+</html>

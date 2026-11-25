@@ -1,0 +1,57 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  font-family: "Segoe UI", Arial, sans-serif;
+  margin: 0;
+  background: #111827;
+  color: #1f2937;
+}
+.cartao {
+  max-width: 640px;
+  margin: 40px auto;
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 28px 32px;
+  border-top: 6px solid #e11d48;
+}
+h1 {
+  margin: 0 0 8px;
+  font-size: 28px;
+}
+.sub {
+  margin: 0 0 18px;
+  color: #6b7280;
+}
+img {
+  max-width: 100%;
+  display: block;
+  border-radius: 8px;
+}
+button {
+  font-family: inherit;
+  font-size: 15px;
+  padding: 9px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #e11d48;
+  color: #ffffff;
+  cursor: pointer;
+}
+.botoes {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.destaque {
+  background: #ffe4e6;
+  color: #9f1239;
+  font-weight: bold;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.esgotado {
+  color: #9ca3af;
+  text-decoration: line-through;
+}
