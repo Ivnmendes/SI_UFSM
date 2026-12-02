@@ -68,6 +68,7 @@ Escala (0 a 30)          0         5         10        15        20        25   
   G ( 8,50)              ████████▌
   B (11,62)              ███████████▋
   Intensidade/Clear (22) ██████████████████████
+```
 
 ## Referências de Leitura e Intensidade por Cartão
 
