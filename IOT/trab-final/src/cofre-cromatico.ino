@@ -25,16 +25,15 @@ WiFiClient espClient;
 PubSubClient client(espClient);
 
 // Variáveis de estado global sincronizadas pela Central
-char serialBomba[8]   = "-----";
+char serialBomba[16]  = "";
 int  tempoRestante    = 0;
-bool jogoRodando      = false;
-bool minhaVez         = false;
+bool jogoRodando      = true;
+bool minhaVez         = false; // So libera entradas apos a Central informar o turno
 bool jaResolvido      = false;
 
-// Variáveis para detecção e armazenamento de dicas recebidas
-bool temDicaNova      = false;
-int  grupoOrigemDica  = 0;
-char conteudoDica[64] = "Aguardando dica...";
+// Estado do cálculo da regra via serial
+bool serialRecebido = false;
+bool regraCalculada = false;
 
 // =====================================================
 // PINOS DA TTGO T-DISPLAY ORIGINAL (ESP32)
@@ -77,14 +76,14 @@ constexpr uint8_t CARD_COUNT = 4;
 constexpr uint8_t PERMUTATION_COUNT = 24;
 constexpr uint8_t SAMPLES_PER_READING = 8;
 
-constexpr float MAX_COLOR_DISTANCE = 0.16f;
-constexpr float MIN_CARD_SEPARATION = 0.06f;
+constexpr float MAX_COLOR_DISTANCE = 0.10f; // Ajustar apos testes reais
 
 constexpr uint32_t DEBOUNCE_MS = 50;
 constexpr uint16_t SENSOR_SAMPLE_DELAY_MS = 80;
 
-String activeRuleCode = "PADRAO";
-String currentRuleHint = "Aguardando dica...";
+String currentRuleHint = "Aguardando serial...";
+
+static unsigned long lastTimerDraw = 0;
 
 const char *CARD_NAMES[CARD_COUNT] = {
   "Vermelho",
@@ -132,25 +131,30 @@ struct ButtonTracker {
 ButtonTracker btnA = {BTN_A_PIN, HIGH, HIGH, 0};
 ButtonTracker btnB = {BTN_B_PIN, HIGH, HIGH, 0};
 
-ColorSample referenceCards[CARD_COUNT];
+// Referencias fixas medidas com o APDS-9960.
+// Ordem obrigatoria: Vermelho, Amarelo, Verde, Azul.
+ColorSample referenceCards[CARD_COUNT] = {
+  {10.00f,  4.00f,  5.00f, 16}, // 1 - Vermelho
+  {13.38f, 12.50f,  8.38f, 30}, // 2 - Amarelo
+  { 9.62f, 13.00f,  8.75f, 26}, // 3 - Verde
+  { 3.88f,  8.50f, 11.62f, 22}  // 4 - Azul
+};
 
 uint8_t targetSequence[CARD_COUNT];
 uint8_t enteredSequence[CARD_COUNT];
 
 uint8_t enteredCount = 0;
-uint8_t registeredCount = 0;
 uint8_t attempts = 0;
 
 bool sensorReady = false;
 
 enum GameState {
-  STATE_REGISTERING,
   STATE_ENTERING,
   STATE_SUCCESS,
   STATE_ERROR
 };
 
-GameState state = STATE_REGISTERING;
+GameState state = STATE_ENTERING;
 
 enum RuleChannel {
   CH_RED_NORM,
@@ -160,79 +164,60 @@ enum RuleChannel {
 };
 
 // Declarações antecipadas
-void showRegisterScreen();
 void showEnterScreen();
 void showResultScreen(bool unlocked);
 void showStatusPopup(const char *title, const String &line1, const String &line2, uint16_t color);
-void applyActiveRule(const String &ruleStr);
+void calcularSequenciaSePronta();
+int ultimoDigitoNumerico(const char *valor);
+const char* nomeCanalAtual();
+void drawHeaderTimer();
 
 void callbackMqtt(char* topic, byte* payload, unsigned int length) {
-  char msg[length + 1];
+  char msg[64];
+  if (length >= sizeof(msg)) length = sizeof(msg) - 1;
   memcpy(msg, payload, length);
   msg[length] = '\0';
 
-  // Higieniza quebras de linha residuais
   while (length > 0 && (msg[length - 1] == '\r' || msg[length - 1] == '\n' || msg[length - 1] == ' ')) {
     msg[--length] = '\0';
   }
 
   Serial.printf("[MQTT] Mensagem em [%s]: %s\n", topic, msg);
 
-  // 1. Estado Global da Partida
   if (strcmp(topic, "jogo/estado") == 0) {
-    if (strcmp(msg, "START") == 0) {
+    if (strcmp(msg, "START") == 0 || strcmp(msg, "RESET") == 0) {
       jogoRodando = true;
       jaResolvido = false;
-      temDicaNova = false;
       attempts = 0;
-      Serial.println("[JOGO] Partida iniciada pela Central!");
-    } 
-    else if (strcmp(msg, "RESET") == 0) {
+      enteredCount = 0;
+      memset(enteredSequence, 0, sizeof(enteredSequence));
+      regraCalculada = false;
+      minhaVez = false;
+      state = STATE_ENTERING;
+      Serial.println("[JOGO] Partida iniciada/resetada.");
+      // Se o serial já foi recebido antes, recalcula imediatamente
+      calcularSequenciaSePronta();
+    } else if (strcmp(msg, "VICTORY") == 0 || strcmp(msg, "DEFEAT") == 0) {
       jogoRodando = false;
-      minhaVez    = false;
-      jaResolvido = false;
-      temDicaNova = false;
-      Serial.println("[JOGO] Partida resetada.");
-    } 
-    else if (strcmp(msg, "VICTORY") == 0 || strcmp(msg, "DEFEAT") == 0) {
-      jogoRodando = false;
-      minhaVez    = false;
       Serial.println("[JOGO] Partida encerrada.");
     }
   }
-
   else if (strcmp(topic, "jogo/modulo/ativo") == 0) {
     int idAtivo = atoi(msg);
     minhaVez = (idAtivo == MODULO_NUM);
     Serial.printf("[TURNO] Módulo ativo: %d (Minha vez? %s)\n", idAtivo, minhaVez ? "SIM" : "NAO");
   }
-
   else if (strcmp(topic, "jogo/serial") == 0) {
-    strncpy(serialBomba, msg, sizeof(serialBomba));
-    Serial.printf("[SERIAL] Bomba SN: %s\n", serialBomba);
+    strncpy(serialBomba, msg, sizeof(serialBomba) - 1);
+    serialBomba[sizeof(serialBomba) - 1] = '\0';
+    serialRecebido = (ultimoDigitoNumerico(serialBomba) >= 0);
+    regraCalculada = false;
+    Serial.printf("[SERIAL] Bomba SN: %s (valido=%s)\n", serialBomba, serialRecebido ? "SIM" : "NAO");
+    calcularSequenciaSePronta();
   }
-
   else if (strcmp(topic, "jogo/tempo") == 0) {
     tempoRestante = atoi(msg);
-  }
-
-  else {
-    int idOrigem = 0;
-    int pos = 0;
-    if (sscanf(topic, "jogo/modulo/" MODULO_ID "/dica/%d%n", &idOrigem, &pos) == 1 && topic[pos] == '\0') {
-      grupoOrigemDica = idOrigem;
-      strncpy(conteudoDica, msg, sizeof(conteudoDica) - 1);
-      conteudoDica[sizeof(conteudoDica) - 1] = '\0';
-      temDicaNova = true;
-      
-      Serial.printf("[DICA] Recebida do Grupo %d: %s\n", grupoOrigemDica, conteudoDica);
-
-      // Aplica a dica recebida imediatamente como regra de senha/sequencia!
-      activeRuleCode = String(conteudoDica);
-      if (registeredCount == CARD_COUNT) {
-        applyActiveRule(activeRuleCode);
-      }
-    }
+    drawHeaderTimer();
   }
 }
 
@@ -244,15 +229,13 @@ void reconectarMQTT() {
                        0,
                        true,
                        "OFFLINE")) {
-      
+
       Serial.println("Conectado!");
       client.publish("jogo/modulo/" MODULO_ID "/status", "ONLINE", true);
 
-      // Inscrições oficiais + escuta de dicas direcionadas/roteadas
       client.subscribe("jogo/estado");
       client.subscribe("jogo/serial");
       client.subscribe("jogo/modulo/ativo");
-      client.subscribe("jogo/modulo/" MODULO_ID "/dica/+");
       client.subscribe("jogo/tempo");
     } else {
       Serial.printf("Falha (rc=%d). Tentando em 1s...\n", client.state());
@@ -323,68 +306,64 @@ void buildSequenceByChannel(RuleChannel channel, bool ascending, uint8_t output[
   }
 }
 
-int passwordToPermutationIndex(const char *password) {
-  int remainder = 0;
-  for (size_t i = 0; password[i] != '\0'; i++) {
-    if (password[i] < '0' || password[i] > '9') return -1;
-    remainder = (remainder * 10 + (password[i] - '0')) % PERMUTATION_COUNT;
+// O serial escolhe o canal pela soma dos dígitos, módulo 4.
+// 0=vermelho, 1=verde, 2=azul, 3=intensidade (Clear).
+RuleChannel canalDoSerial(const char *serial) {
+  uint8_t soma = 0;
+  for (size_t i = 0; serial[i] != '\0'; i++) {
+    if (serial[i] >= '0' && serial[i] <= '9') soma += (uint8_t)(serial[i] - '0');
   }
-  return remainder;
+  return (RuleChannel)(soma % 4);
 }
 
-void indexToPermutation(uint8_t index, uint8_t output[CARD_COUNT]) {
-  uint8_t available[CARD_COUNT] = {1, 2, 3, 4};
-  uint8_t count = CARD_COUNT;
-  const uint8_t factorials[CARD_COUNT] = {6, 2, 1, 1};
+const char* nomeCanalAtual() {
+  static const char *nomes[] = {"vermelho", "verde", "azul", "intensidade"};
+  return nomes[(uint8_t)canalDoSerial(serialBomba)];
+}
 
-  for (uint8_t position = 0; position < CARD_COUNT; position++) {
-    uint8_t factor = factorials[position];
-    uint8_t selected = index / factor;
-    index %= factor;
-
-    output[position] = available[selected];
-    for (uint8_t j = selected; j + 1 < count; j++) {
-      available[j] = available[j + 1];
+int ultimoDigitoNumerico(const char *valor) {
+  int ultimo = -1;
+  for (size_t i = 0; valor[i] != '\0'; i++) {
+    if (valor[i] >= '0' && valor[i] <= '9') {
+      ultimo = valor[i] - '0';
     }
-    count--;
   }
+  return ultimo;
 }
 
-void applyActiveRule(const String &ruleStr) {
-  String r = ruleStr;
-  r.trim();
-  r.toUpperCase();
+void calcularSequenciaSePronta() {
+  if (regraCalculada) return;
 
-  if (r == "BLUE_ASCENDING") {
-    buildSequenceByChannel(CH_BLUE_NORM, true, targetSequence);
-    currentRuleHint = "Azul Crescente";
-  } else if (r == "BLUE_DESCENDING") {
-    buildSequenceByChannel(CH_BLUE_NORM, false, targetSequence);
-    currentRuleHint = "Azul Decresc.";
-  } else if (r == "GREEN_ASCENDING") {
-    buildSequenceByChannel(CH_GREEN_NORM, true, targetSequence);
-    currentRuleHint = "Verde Crescente";
-  } else if (r == "GREEN_DESCENDING") {
-    buildSequenceByChannel(CH_GREEN_NORM, false, targetSequence);
-    currentRuleHint = "Verde Decresc.";
-  } else if (r == "RED_ASCENDING") {
-    buildSequenceByChannel(CH_RED_NORM, true, targetSequence);
-    currentRuleHint = "Verm. Crescente";
-  } else if (r == "RED_DESCENDING") {
-    buildSequenceByChannel(CH_RED_NORM, false, targetSequence);
-    currentRuleHint = "Verm. Decresc.";
-  } else if (r == "CLEAR_ASCENDING") {
-    buildSequenceByChannel(CH_CLEAR_RAW, true, targetSequence);
-    currentRuleHint = "Brilho Cresc.";
-  } else if (r == "CLEAR_DESCENDING") {
-    buildSequenceByChannel(CH_CLEAR_RAW, false, targetSequence);
-    currentRuleHint = "Brilho Decresc.";
-  } else {
-    int idx = passwordToPermutationIndex(r.c_str());
-    if (idx < 0) idx = 0;
-    indexToPermutation((uint8_t)idx, targetSequence);
-    currentRuleHint = "Senha " + r;
+  if (!serialRecebido) {
+    currentRuleHint = "Aguardando serial...";
+    return;
   }
+
+  int ultimoDigito = ultimoDigitoNumerico(serialBomba);
+  if (ultimoDigito < 0) return;
+
+  RuleChannel canal = canalDoSerial(serialBomba);
+  bool crescente = ((ultimoDigito % 2) == 0);
+
+  buildSequenceByChannel(canal, crescente, targetSequence);
+  regraCalculada = true;
+  currentRuleHint = "Apresente os 4 cartoes";
+
+  Serial.printf(
+    "[REGRA] Serial=%s | Canal=%s | Ultimo digito=%d | Ordem=%s\n",
+    serialBomba,
+    nomeCanalAtual(),
+    ultimoDigito,
+    crescente ? "CRESCENTE" : "DECRESCENTE"
+  );
+
+  Serial.printf(
+    "[REGRA] Sequencia: %u -> %u -> %u -> %u\n",
+    targetSequence[0],
+    targetSequence[1],
+    targetSequence[2],
+    targetSequence[3]
+  );
 }
 
 // =====================================================
@@ -394,11 +373,6 @@ void applyActiveRule(const String &ruleStr) {
 void drawHeader(const char *subtitle, uint16_t color = C_CYAN) {
   tft.fillScreen(C_BLACK);
   tft.setTextWrap(false);
-
-  tft.setTextSize(1);
-  tft.setTextColor(C_YELLOW);
-  tft.setCursor(8, 4);
-  tft.printf("SN: %s | T: %ds", serialBomba, tempoRestante);
 
   tft.setTextSize(2);
   tft.setTextColor(color);
@@ -413,6 +387,15 @@ void drawHeader(const char *subtitle, uint16_t color = C_CYAN) {
     tft.setCursor(8, 42);
     tft.print(subtitle);
   }
+}
+
+void drawHeaderTimer() {
+  tft.fillRect(8, 4, 224, 10, C_BLACK);
+
+  tft.setTextSize(1);
+  tft.setTextColor(C_YELLOW);
+  tft.setCursor(8, 4);
+  tft.printf("SN: %s | T: %ds", serialBomba, tempoRestante);
 }
 
 void drawCardSlots(const uint8_t slots[CARD_COUNT], uint8_t filledCount) {
@@ -457,41 +440,18 @@ void showStatusPopup(const char *title, const String &line1, const String &line2
   tft.print(line2);
 }
 
-void showRegisterScreen() {
-  if (!minhaVez) {
-    showStatusPopup("AGUARDANDO TURNO...", "Outro grupo esta jogando.", "Aguarde sua vez...", C_ORANGE);
-    return;
-  }
-
-  drawHeader("FASE 1: CALIBRAR CARTOES", C_CYAN);
-
-  tft.setTextSize(1);
-  tft.setTextColor(CARD_UI_COLORS[registeredCount]);
-  tft.setCursor(8, 56);
-  tft.printf("Apresente %u/4: %s", registeredCount + 1, CARD_NAMES[registeredCount]);
-
-  uint8_t regPreview[CARD_COUNT] = {1, 2, 3, 4};
-  drawCardSlots(regPreview, registeredCount);
-
-  tft.setTextSize(1);
-  tft.setTextColor(C_YELLOW);
-  tft.setCursor(8, 118);
-  tft.print("A: gravar");
-  if (registeredCount > 0) {
-    tft.setCursor(150, 118);
-    tft.print("B: zerar");
-  }
-}
-
 void showEnterScreen() {
   if (!minhaVez) {
     showStatusPopup("MODULO TRAVADO", "Nao e o seu turno atual.", "Aguarde a liberacao...", C_ORANGE);
     return;
   }
 
-  String sub = temDicaNova ? "Dica G" + String(grupoOrigemDica) + ": " + String(conteudoDica) : currentRuleHint;
-  drawHeader(sub.c_str(), C_CYAN);
-  
+  if (!regraCalculada) {
+    showStatusPopup("AGUARDANDO SERIAL", "Aguardando SN da bomba", "Via topico jogo/serial", C_ORANGE);
+    return;
+  }
+
+  drawHeader("APRESENTE OS CARTOES", C_CYAN);
   drawCardSlots(enteredSequence, enteredCount);
 
   tft.setTextSize(1);
@@ -543,6 +503,8 @@ bool readColor(ColorSample &result) {
     uint16_t r = 0, g = 0, b = 0, c = 0;
     if (!colorSensor.readRedLight(r) || !colorSensor.readGreenLight(g) ||
         !colorSensor.readBlueLight(b) || !colorSensor.readAmbientLight(c)) {
+      Serial.printf("[SENSOR] Falha ao ler canais na amostra %u/%u\n",
+                    i + 1, SAMPLES_PER_READING);
       return false;
     }
     sumR += r; sumG += g; sumB += b; sumC += c;
@@ -572,7 +534,7 @@ uint8_t identifyCard(const ColorSample &sample) {
   float bestDistance = 999.0f;
   uint8_t bestId = 0;
 
-  for (uint8_t i = 0; i < registeredCount; i++) {
+  for (uint8_t i = 0; i < CARD_COUNT; i++) {
     float distance = colorDistance(sample, referenceCards[i]);
     if (distance < bestDistance) {
       bestDistance = distance;
@@ -580,20 +542,14 @@ uint8_t identifyCard(const ColorSample &sample) {
     }
   }
 
+  Serial.printf("[CARTAO] Melhor candidato=%u | distancia=%.4f | limite=%.4f\n",
+                bestId, bestDistance, MAX_COLOR_DISTANCE);
   return (bestDistance <= MAX_COLOR_DISTANCE) ? bestId : 0;
 }
 
 void resetEnteredSequence() {
   enteredCount = 0;
   memset(enteredSequence, 0, sizeof(enteredSequence));
-}
-
-void resetCalibration() {
-  registeredCount = 0;
-  attempts = 0;
-  resetEnteredSequence();
-  state = STATE_REGISTERING;
-  showRegisterScreen();
 }
 
 bool sequenceContains(uint8_t id) {
@@ -603,46 +559,15 @@ bool sequenceContains(uint8_t id) {
   return false;
 }
 
-void registerCurrentCard() {
-  if (!minhaVez || registeredCount >= CARD_COUNT) return;
-
-  showStatusPopup("LENDO CARTAO...", String("Gravando: ") + CARD_NAMES[registeredCount], "Mantenha parado...", CARD_UI_COLORS[registeredCount]);
-
-  ColorSample sample;
-  if (!readColor(sample)) {
-    showStatusPopup("LEITURA INVALIDA", "Verifique luz/distancia", "Tente novamente com A", C_RED);
-    delay(1000);
-    showRegisterScreen();
-    return;
-  }
-
-  for (uint8_t i = 0; i < registeredCount; i++) {
-    if (colorDistance(sample, referenceCards[i]) < MIN_CARD_SEPARATION) {
-      showStatusPopup("COR REJEITADA", "Muito parecida com outra", "Tente outra cor", C_ORANGE);
-      delay(1200);
-      showRegisterScreen();
+void captureSequenceCard() {
+  if (!minhaVez) return;
+  if (!regraCalculada) {
+    calcularSequenciaSePronta();
+    if (!regraCalculada) {
+      showEnterScreen();
       return;
     }
   }
-
-  referenceCards[registeredCount] = sample;
-  registeredCount++;
-
-  if (registeredCount == CARD_COUNT) {
-    applyActiveRule(activeRuleCode);
-    state = STATE_ENTERING;
-    resetEnteredSequence();
-
-    showStatusPopup("CALIBRACAO OK!", "Aguardando insercao", currentRuleHint, C_GREEN);
-    delay(1200);
-    showEnterScreen();
-  } else {
-    showRegisterScreen();
-  }
-}
-
-void captureSequenceCard() {
-  if (!minhaVez) return;
 
   if (enteredCount >= CARD_COUNT) {
     showStatusPopup("4 CARTOES LIDOS!", "Aperte B p/ validar!", "", C_YELLOW);
@@ -683,6 +608,7 @@ void captureSequenceCard() {
 
 void validateSequence() {
   if (!minhaVez) return;
+  if (!regraCalculada) { showEnterScreen(); return; }
 
   if (enteredCount < CARD_COUNT) {
     if (enteredCount > 0) {
@@ -705,7 +631,9 @@ void validateSequence() {
     state = STATE_SUCCESS;
     jaResolvido = true;
     client.publish("jogo/modulo/" MODULO_ID "/evento", "SOLVED");
-    Serial.println("[EVENTO] Publicado: SOLVED");
+    const char *dicaCor = nomeCanalAtual();
+    client.publish("jogo/modulo/" MODULO_ID "/dica", dicaCor);
+    Serial.printf("[EVENTO] SOLVED; dica publicada em jogo/modulo/7/dica: %s\n", dicaCor);
     showResultScreen(true);
   } else {
     state = STATE_ERROR;
@@ -762,7 +690,20 @@ void setup() {
     while (true) delay(1000);
   }
 
-  showRegisterScreen();
+  // A ordenacao (crescente/decrescente) e definida diretamente
+  // pela paridade do ultimo digito numerico do serial.
+  state = STATE_ENTERING;
+  resetEnteredSequence();
+
+  Serial.println("[COFRE] Referencias fixas carregadas:");
+  for (uint8_t i = 0; i < CARD_COUNT; i++) {
+    Serial.printf("%s: R=%.2f G=%.2f B=%.2f Clear=%u\n",
+                  CARD_NAMES[i], referenceCards[i].r,
+                  referenceCards[i].g, referenceCards[i].b,
+                  referenceCards[i].clear);
+  }
+
+  showEnterScreen();
 }
 
 void loop() {
@@ -771,26 +712,31 @@ void loop() {
   }
   client.loop();
 
+  bool regraAntesDaVerificacao = regraCalculada;
+  calcularSequenciaSePronta();
+  if (regraCalculada && !regraAntesDaVerificacao && state == STATE_ENTERING) {
+    showEnterScreen();
+  }
+
   static bool ultimoMinhaVez = false;
-  static GameState ultimoEstado = STATE_REGISTERING;
-  static bool ultimaDicaStatus = false;
-  
-  if (minhaVez != ultimoMinhaVez || state != ultimoEstado || temDicaNova != ultimaDicaStatus) {
+  static GameState ultimoEstado = STATE_SUCCESS;
+  static bool ultimaRegraCalculada = false;
+
+  if (minhaVez != ultimoMinhaVez || state != ultimoEstado || regraCalculada != ultimaRegraCalculada) {
     ultimoMinhaVez = minhaVez;
     ultimoEstado = state;
-    ultimaDicaStatus = temDicaNova;
-    
-    if (state == STATE_REGISTERING) showRegisterScreen();
-    else if (state == STATE_ENTERING) showEnterScreen();
+    ultimaRegraCalculada = regraCalculada;
+
+    if (state == STATE_ENTERING) showEnterScreen();
+    else if (state == STATE_SUCCESS) showResultScreen(true);
+    else if (state == STATE_ERROR) showResultScreen(false);
   }
 
   bool clickA = checkButtonClick(btnA, "BOTAO A");
   bool clickB = checkButtonClick(btnB, "BOTAO B");
 
   if (clickA && jogoRodando && minhaVez && !jaResolvido) {
-    if (state == STATE_REGISTERING) {
-      registerCurrentCard();
-    } else if (state == STATE_ENTERING) {
+    if (state == STATE_ENTERING) {
       captureSequenceCard();
     } else if (state == STATE_ERROR) {
       state = STATE_ENTERING;
@@ -800,12 +746,16 @@ void loop() {
   }
 
   if (clickB && jogoRodando && minhaVez && !jaResolvido) {
-    if (state == STATE_REGISTERING) {
-      if (registeredCount > 0) resetCalibration();
-    } else if (state == STATE_ENTERING) {
-      validateSequence();
+    if (state == STATE_ENTERING) {
+      if (enteredCount == CARD_COUNT) validateSequence();
+      else if (enteredCount > 0) {
+        resetEnteredSequence();
+        showEnterScreen();
+      }
     } else if (state == STATE_ERROR) {
-      resetCalibration();
+      state = STATE_ENTERING;
+      resetEnteredSequence();
+      showEnterScreen();
     }
   }
 
