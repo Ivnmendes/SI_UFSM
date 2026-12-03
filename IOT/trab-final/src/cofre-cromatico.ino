@@ -16,6 +16,8 @@
 #define MODULO_ID   "7"
 #define MODULO_NUM  7
 
+constexpr unsigned long TEMPO_DICA_MS = 20000;
+
 const char* WIFI_SSID     = "iot2022";
 const char* WIFI_PASSWORD = "S3nhab0@";
 const char* MQTT_BROKER   = "192.168.2.100";
@@ -31,9 +33,17 @@ bool jogoRodando      = true;
 bool minhaVez         = false; // So libera entradas apos a Central informar o turno
 bool jaResolvido      = false;
 
-// Estado do cálculo da regra via serial
+// Estado do cálculo da regra via serial e modo stand-alone
 bool serialRecebido = false;
 bool regraCalculada = false;
+bool modoStandalone = false;
+
+// Variaveis para deteccao e exibicao de dicas recebidas
+bool temDicaNova           = false;
+bool temDicaAtiva          = false;
+unsigned long inicioDicaMs = 0;
+int  grupoOrigemDica       = 0;
+char conteudoDica[64]      = "";
 
 // =====================================================
 // PINOS DA TTGO T-DISPLAY ORIGINAL (ESP32)
@@ -79,6 +89,7 @@ constexpr uint8_t SAMPLES_PER_READING = 8;
 constexpr float MAX_COLOR_DISTANCE = 0.10f; // Ajustar apos testes reais
 
 constexpr uint32_t DEBOUNCE_MS = 50;
+constexpr uint32_t COMBO_WINDOW_MS = 180;
 constexpr uint16_t SENSOR_SAMPLE_DELAY_MS = 80;
 
 String currentRuleHint = "Aguardando serial...";
@@ -126,10 +137,11 @@ struct ButtonTracker {
   bool stableState;
   bool lastReading;
   uint32_t lastDebounceTime;
+  uint32_t lastPressTime;
 };
 
-ButtonTracker btnA = {BTN_A_PIN, HIGH, HIGH, 0};
-ButtonTracker btnB = {BTN_B_PIN, HIGH, HIGH, 0};
+ButtonTracker btnA = {BTN_A_PIN, HIGH, HIGH, 0, 0};
+ButtonTracker btnB = {BTN_B_PIN, HIGH, HIGH, 0, 0};
 
 // Referencias fixas medidas com o APDS-9960.
 // Ordem obrigatoria: Vermelho, Amarelo, Verde, Azul.
@@ -171,8 +183,91 @@ void calcularSequenciaSePronta();
 int ultimoDigitoNumerico(const char *valor);
 const char* nomeCanalAtual();
 void drawHeaderTimer();
+void resetEnteredSequence();
+
+void exibirTelaAtual() {
+  if (state == STATE_ENTERING) showEnterScreen();
+  else if (state == STATE_SUCCESS) showResultScreen(true);
+  else if (state == STATE_ERROR) showResultScreen(false);
+}
+
+void drawDica() {
+  tft.fillScreen(C_BLACK);
+  tft.setTextWrap(false);
+
+  tft.setTextSize(2);
+  tft.setTextColor(C_YELLOW);
+  tft.setCursor(8, 8);
+  tft.print("DICA RECEBIDA");
+
+  tft.drawFastHLine(8, 28, 224, C_DARKGREY);
+
+  char origem[24];
+  if (grupoOrigemDica > 0) {
+    snprintf(origem, sizeof(origem), "De: Grupo %d", grupoOrigemDica);
+  } else {
+    snprintf(origem, sizeof(origem), "De: Central");
+  }
+  tft.setTextSize(1);
+  tft.setTextColor(C_CYAN);
+  tft.setCursor(8, 35);
+  tft.print(origem);
+
+  tft.setTextColor(C_GREEN);
+  size_t len = strlen(conteudoDica);
+  if (len <= 11) {
+    tft.setTextSize(2);
+    tft.setCursor(8, 56);
+    tft.print(conteudoDica);
+  } else {
+    tft.setTextSize(2);
+    tft.setTextWrap(true);
+    tft.setCursor(8, 52);
+    tft.print(conteudoDica);
+    tft.setTextWrap(false);
+  }
+
+  tft.setTextSize(1);
+  tft.setTextColor(C_DARKGREY);
+  tft.setCursor(8, 118);
+  tft.print("A/B: fechar dica");
+}
+
+void fecharDica() {
+  temDicaNova = false;
+  temDicaAtiva = false;
+  exibirTelaAtual();
+}
+
+void ativarModoStandalone() {
+  modoStandalone = true;
+  jogoRodando = true;
+  minhaVez = true;
+  jaResolvido = false;
+  temDicaNova = false;
+  temDicaAtiva = false;
+  attempts = 0;
+  state = STATE_ENTERING;
+  resetEnteredSequence();
+
+  if (!serialRecebido || ultimoDigitoNumerico(serialBomba) < 0) {
+    uint16_t sufixo = (uint16_t)((millis() % 8999UL) + 1000UL);
+    snprintf(serialBomba, sizeof(serialBomba), "LOC-%u", sufixo);
+    serialRecebido = true;
+  }
+
+  regraCalculada = false;
+  calcularSequenciaSePronta();
+
+  Serial.printf("[STANDALONE] Ativado pelos dois botoes! SN=%s\n", serialBomba);
+  showStatusPopup("MODO STAND-ALONE", "Sem servidor ativo", String("SN local: ") + serialBomba, C_YELLOW);
+  delay(1000);
+  showEnterScreen();
+}
 
 void callbackMqtt(char* topic, byte* payload, unsigned int length) {
+  if (modoStandalone) return;
+
   char msg[64];
   if (length >= sizeof(msg)) length = sizeof(msg) - 1;
   memcpy(msg, payload, length);
@@ -188,6 +283,8 @@ void callbackMqtt(char* topic, byte* payload, unsigned int length) {
     if (strcmp(msg, "START") == 0 || strcmp(msg, "RESET") == 0) {
       jogoRodando = true;
       jaResolvido = false;
+      temDicaNova = false;
+      temDicaAtiva = false;
       attempts = 0;
       enteredCount = 0;
       memset(enteredSequence, 0, sizeof(enteredSequence));
@@ -195,10 +292,11 @@ void callbackMqtt(char* topic, byte* payload, unsigned int length) {
       minhaVez = false;
       state = STATE_ENTERING;
       Serial.println("[JOGO] Partida iniciada/resetada.");
-      // Se o serial já foi recebido antes, recalcula imediatamente
       calcularSequenciaSePronta();
     } else if (strcmp(msg, "VICTORY") == 0 || strcmp(msg, "DEFEAT") == 0) {
       jogoRodando = false;
+      temDicaNova = false;
+      temDicaAtiva = false;
       Serial.println("[JOGO] Partida encerrada.");
     }
   }
@@ -217,12 +315,28 @@ void callbackMqtt(char* topic, byte* payload, unsigned int length) {
   }
   else if (strcmp(topic, "jogo/tempo") == 0) {
     tempoRestante = atoi(msg);
-    drawHeaderTimer();
+    if (!temDicaAtiva) {
+      drawHeaderTimer();
+    }
+  }
+  else {
+    int idOrigem = 0;
+    int pos = 0;
+    if (sscanf(topic, "jogo/modulo/" MODULO_ID "/dica/%d%n", &idOrigem, &pos) == 1 && topic[pos] == '\0') {
+      grupoOrigemDica = idOrigem;
+      strncpy(conteudoDica, msg, sizeof(conteudoDica) - 1);
+      conteudoDica[sizeof(conteudoDica) - 1] = '\0';
+      temDicaNova = true;
+      temDicaAtiva = true;
+      Serial.printf("[DICA] Recebida de Grupo %d: %s\n", grupoOrigemDica, conteudoDica);
+    }
   }
 }
 
 void reconectarMQTT() {
-  while (!client.connected()) {
+  if (modoStandalone) return;
+
+  while (!client.connected() && !modoStandalone) {
     Serial.print("[MQTT] Conectando ao broker... ");
     if (client.connect("Modulo_" MODULO_ID,
                        "jogo/modulo/" MODULO_ID "/status",
@@ -237,6 +351,7 @@ void reconectarMQTT() {
       client.subscribe("jogo/serial");
       client.subscribe("jogo/modulo/ativo");
       client.subscribe("jogo/tempo");
+      client.subscribe("jogo/modulo/" MODULO_ID "/dica/+");
     } else {
       Serial.printf("Falha (rc=%d). Tentando em 1s...\n", client.state());
       delay(1000);
@@ -257,6 +372,7 @@ bool checkButtonClick(ButtonTracker &btn, const char *debugName) {
     if (reading != btn.stableState) {
       btn.stableState = reading;
       if (btn.stableState == LOW) {
+        btn.lastPressTime = now;
         Serial.printf("[ENTRADA] %s pressionado (GPIO %u)\n", debugName, btn.pin);
         return true;
       }
@@ -306,8 +422,6 @@ void buildSequenceByChannel(RuleChannel channel, bool ascending, uint8_t output[
   }
 }
 
-// O serial escolhe o canal pela soma dos dígitos, módulo 4.
-// 0=vermelho, 1=verde, 2=azul, 3=intensidade (Clear).
 RuleChannel canalDoSerial(const char *serial) {
   uint8_t soma = 0;
   for (size_t i = 0; serial[i] != '\0'; i++) {
@@ -383,7 +497,7 @@ void drawHeader(const char *subtitle, uint16_t color = C_CYAN) {
 
   if (subtitle && strlen(subtitle) > 0) {
     tft.setTextSize(1);
-    tft.setTextColor(minhaVez ? C_GREEN : C_ORANGE);
+    tft.setTextColor(modoStandalone ? C_YELLOW : (minhaVez ? C_GREEN : C_ORANGE));
     tft.setCursor(8, 42);
     tft.print(subtitle);
   }
@@ -395,7 +509,11 @@ void drawHeaderTimer() {
   tft.setTextSize(1);
   tft.setTextColor(C_YELLOW);
   tft.setCursor(8, 4);
-  tft.printf("SN: %s | T: %ds", serialBomba, tempoRestante);
+  if (modoStandalone) {
+    tft.printf("SN: %s | STAND-ALONE", serialBomba);
+  } else {
+    tft.printf("SN: %s | T: %ds", serialBomba, tempoRestante);
+  }
 }
 
 void drawCardSlots(const uint8_t slots[CARD_COUNT], uint8_t filledCount) {
@@ -441,17 +559,17 @@ void showStatusPopup(const char *title, const String &line1, const String &line2
 }
 
 void showEnterScreen() {
-  if (!minhaVez) {
-    showStatusPopup("MODULO TRAVADO", "Nao e o seu turno atual.", "Aguarde a liberacao...", C_ORANGE);
+  if (!minhaVez && !modoStandalone) {
+    showStatusPopup("MODULO TRAVADO", "Nao e o seu turno atual.", "A+B: modo stand-alone", C_ORANGE);
     return;
   }
 
   if (!regraCalculada) {
-    showStatusPopup("AGUARDANDO SERIAL", "Aguardando SN da bomba", "Via topico jogo/serial", C_ORANGE);
+    showStatusPopup("AGUARDANDO SERIAL", "Aguardando SN da bomba", "A+B: modo stand-alone", C_ORANGE);
     return;
   }
 
-  drawHeader("APRESENTE OS CARTOES", C_CYAN);
+  drawHeader(modoStandalone ? "STAND-ALONE: CARTOES" : "APRESENTE OS CARTOES", C_CYAN);
   drawCardSlots(enteredSequence, enteredCount);
 
   tft.setTextSize(1);
@@ -491,7 +609,11 @@ void showResultScreen(bool unlocked) {
   tft.setTextSize(1);
   tft.setTextColor(C_YELLOW);
   tft.setCursor(8, 118);
-  tft.print(unlocked ? "Aguardando proximo..." : "A: tentar de novo");
+  if (unlocked && modoStandalone) {
+    tft.print("A: jogar novamente");
+  } else {
+    tft.print(unlocked ? "Aguardando proximo..." : "A: tentar de novo");
+  }
 }
 
 bool readColor(ColorSample &result) {
@@ -560,7 +682,7 @@ bool sequenceContains(uint8_t id) {
 }
 
 void captureSequenceCard() {
-  if (!minhaVez) return;
+  if (!minhaVez && !modoStandalone) return;
   if (!regraCalculada) {
     calcularSequenciaSePronta();
     if (!regraCalculada) {
@@ -596,168 +718,4 @@ void captureSequenceCard() {
 
   if (sequenceContains(id)) {
     showStatusPopup("CARTAO REPETIDO", "Cada cor 1 unica vez", "Use outra cor", C_ORANGE);
-    delay(1000);
-    showEnterScreen();
-    return;
-  }
-
-  enteredSequence[enteredCount] = id;
-  enteredCount++;
-  showEnterScreen();
-}
-
-void validateSequence() {
-  if (!minhaVez) return;
-  if (!regraCalculada) { showEnterScreen(); return; }
-
-  if (enteredCount < CARD_COUNT) {
-    if (enteredCount > 0) {
-      resetEnteredSequence();
-      showEnterScreen();
-    }
-    return;
-  }
-
-  attempts++;
-  bool correct = true;
-  for (uint8_t i = 0; i < CARD_COUNT; i++) {
-    if (enteredSequence[i] != targetSequence[i]) {
-      correct = false;
-      break;
-    }
-  }
-
-  if (correct) {
-    state = STATE_SUCCESS;
-    jaResolvido = true;
-    client.publish("jogo/modulo/" MODULO_ID "/evento", "SOLVED");
-    const char *dicaCor = nomeCanalAtual();
-    client.publish("jogo/modulo/" MODULO_ID "/dica", dicaCor);
-    Serial.printf("[EVENTO] SOLVED; dica publicada em jogo/modulo/7/dica: %s\n", dicaCor);
-    showResultScreen(true);
-  } else {
-    state = STATE_ERROR;
-    client.publish("jogo/modulo/" MODULO_ID "/evento", "ERROR");
-    Serial.println("[EVENTO] Publicado: ERROR (Strike)");
-    showResultScreen(false);
-    resetEnteredSequence();
-  }
-}
-
-// =====================================================
-// SETUP E LOOP PRINCIPAL
-// =====================================================
-
-void setup() {
-  Serial.begin(115200);
-  delay(250);
-
-  pinMode(BTN_A_PIN, INPUT_PULLUP);
-  pinMode(BTN_B_PIN, INPUT);
-
-  pinMode(TFT_BL_PIN, OUTPUT);
-  digitalWrite(TFT_BL_PIN, HIGH);
-
-  tftSPI.begin(TFT_SCLK_PIN, -1, TFT_MOSI_PIN, TFT_CS_PIN);
-  tft.init(135, 240);
-  tft.setSPISpeed(40000000);
-  tft.setRotation(1);
-
-  tft.fillScreen(C_RED);   delay(80);
-  tft.fillScreen(C_GREEN); delay(80);
-  tft.fillScreen(C_BLUE);  delay(80);
-
-  showStatusPopup("INICIALIZANDO...", "Conectando Wi-Fi & MQTT", "Protocolo RFC 001", C_CYAN);
-
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-  }
-
-  client.setServer(MQTT_BROKER, MQTT_PORT);
-  client.setCallback(callbackMqtt);
-
-  Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
-  Wire.setClock(100000);
-
-  sensorReady = colorSensor.init();
-  if (sensorReady) {
-    sensorReady = colorSensor.enableLightSensor(false);
-  }
-
-  if (!sensorReady) {
-    showStatusPopup("ERRO NO SENSOR", "Verifique SDA/SCL", "Reinicie a placa", C_RED);
-    while (true) delay(1000);
-  }
-
-  // A ordenacao (crescente/decrescente) e definida diretamente
-  // pela paridade do ultimo digito numerico do serial.
-  state = STATE_ENTERING;
-  resetEnteredSequence();
-
-  Serial.println("[COFRE] Referencias fixas carregadas:");
-  for (uint8_t i = 0; i < CARD_COUNT; i++) {
-    Serial.printf("%s: R=%.2f G=%.2f B=%.2f Clear=%u\n",
-                  CARD_NAMES[i], referenceCards[i].r,
-                  referenceCards[i].g, referenceCards[i].b,
-                  referenceCards[i].clear);
-  }
-
-  showEnterScreen();
-}
-
-void loop() {
-  if (!client.connected()) {
-    reconectarMQTT();
-  }
-  client.loop();
-
-  bool regraAntesDaVerificacao = regraCalculada;
-  calcularSequenciaSePronta();
-  if (regraCalculada && !regraAntesDaVerificacao && state == STATE_ENTERING) {
-    showEnterScreen();
-  }
-
-  static bool ultimoMinhaVez = false;
-  static GameState ultimoEstado = STATE_SUCCESS;
-  static bool ultimaRegraCalculada = false;
-
-  if (minhaVez != ultimoMinhaVez || state != ultimoEstado || regraCalculada != ultimaRegraCalculada) {
-    ultimoMinhaVez = minhaVez;
-    ultimoEstado = state;
-    ultimaRegraCalculada = regraCalculada;
-
-    if (state == STATE_ENTERING) showEnterScreen();
-    else if (state == STATE_SUCCESS) showResultScreen(true);
-    else if (state == STATE_ERROR) showResultScreen(false);
-  }
-
-  bool clickA = checkButtonClick(btnA, "BOTAO A");
-  bool clickB = checkButtonClick(btnB, "BOTAO B");
-
-  if (clickA && jogoRodando && minhaVez && !jaResolvido) {
-    if (state == STATE_ENTERING) {
-      captureSequenceCard();
-    } else if (state == STATE_ERROR) {
-      state = STATE_ENTERING;
-      resetEnteredSequence();
-      showEnterScreen();
-    }
-  }
-
-  if (clickB && jogoRodando && minhaVez && !jaResolvido) {
-    if (state == STATE_ENTERING) {
-      if (enteredCount == CARD_COUNT) validateSequence();
-      else if (enteredCount > 0) {
-        resetEnteredSequence();
-        showEnterScreen();
-      }
-    } else if (state == STATE_ERROR) {
-      state = STATE_ENTERING;
-      resetEnteredSequence();
-      showEnterScreen();
-    }
-  }
-
-  delay(10);
-}
+    
